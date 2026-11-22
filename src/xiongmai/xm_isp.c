@@ -223,10 +223,12 @@ int hal_isp_get_exposure(void *ctx, rss_exposure_t *exposure)
     exposure->total_gain = prod > 0xffffffffu ? 0xffffffffu : (uint32_t)prod;
     exposure->exposure_time = (uint32_t)(in.u32ExposureTime * line_us + 0.5);
     exposure->ae_luma = in.u8AveLum;
-    exposure->valid_mask = RSS_EXPOSURE_VALID_TOTAL_GAIN |
+    /* Luma at night too: ric ignores it while the IR is lit, and needs it
+     * for its IR-off ambient probe. Hiding it at night left the probe
+     * blind: M5 with the garage lights on read luma 55 with the IR off,
+     * and every probe still "found darkness" (2026-11-22). */
+    exposure->valid_mask = RSS_EXPOSURE_VALID_TOTAL_GAIN | RSS_EXPOSURE_VALID_AE_LUMA |
                            (line_us > 0 ? RSS_EXPOSURE_VALID_TIME : 0);
-    if (isp_mode != RSS_ISP_NIGHT)
-        exposure->valid_mask |= RSS_EXPOSURE_VALID_AE_LUMA;
 
     memset(&wb, 0, sizeof(wb));
     if (XM_MPI_ISP_QueryWBInfo(&wb) == XM_SUCCESS && wb.u16Ggain) {
