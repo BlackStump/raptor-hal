@@ -664,6 +664,8 @@ void hisi_knob_reapply(hisi_state_t *st)
 
 /* ---------------- the readback ---------------- */
 
+static void knob_wb_ratios(hisi_state_t *st, rss_exposure_t *exposure);
+
 int hal_isp_get_exposure(void *ctx, rss_exposure_t *exposure)
 {
     hisi_state_t *st = hisi_state(ctx);
@@ -708,7 +710,51 @@ int hal_isp_get_exposure(void *ctx, rss_exposure_t *exposure)
     exposure->ae_luma = info->ave_lum;
     exposure->valid_mask |= RSS_EXPOSURE_VALID_AE_LUMA;
     free(info);
+    knob_wb_ratios(st, exposure);
     return RSS_OK;
+}
+
+/*
+ * The scene's colour balance, as the SDK's IR-auto reads it
+ * (ss_mpi_isp_ir_auto, sample_ir_auto.c): the AWB statistics' global R, G
+ * and B averages as R/G and B/G, 4.8 fixed point (256 = 1.0), in
+ * wb_rgain / wb_bgain. At night the white balance is manual at unity (the
+ * night recipe above), so these are the light's own colour: IR alone
+ * lands near 1.0 on both, a lamp or daylight does not. That is how the
+ * camera can tell the lights came on while its IR still swamps the
+ * exposure (H82 in a garage: gain 12k with the lights off, 13k on).
+ *
+ * ot_isp_wb_stats is 8 bytes of globals ahead of four 1024-entry zone
+ * tables, a grid and a pts: the globals are read, the rest is room.
+ */
+#define KNOB_WB_STATS_BYTES 16384
+
+static void knob_wb_ratios(hisi_state_t *st, rss_exposure_t *exposure)
+{
+    static int (*get_wb_stats)(int vi_pipe, void *stats);
+    static bool resolved, warned;
+    uint16_t *g;
+    void *buf;
+
+    if (!resolved) {
+        get_wb_stats = (int (*)(int, void *))v5_symbol_opt(&st->libs, "ss_mpi_isp_get_wb_stats");
+        resolved = true;
+    }
+    if (!get_wb_stats || !(buf = calloc(1, KNOB_WB_STATS_BYTES)))
+        return;
+    if (get_wb_stats(HISI_VI_PIPE, buf) == 0) {
+        g = buf; /* global_r, global_g, global_b, count_all */
+        if (g[1]) {
+            unsigned rg = (unsigned)g[0] * 256u / g[1], bg = (unsigned)g[2] * 256u / g[1];
+            exposure->wb_rgain = rg > 0xFFFF ? 0xFFFF : (uint16_t)rg;
+            exposure->wb_bgain = bg > 0xFFFF ? 0xFFFF : (uint16_t)bg;
+            exposure->valid_mask |= RSS_EXPOSURE_VALID_WB_RGAIN | RSS_EXPOSURE_VALID_WB_BGAIN;
+        }
+    } else if (!warned) {
+        HAL_LOG_WARN("ss_mpi_isp_get_wb_stats failed -- no colour readback");
+        warned = true;
+    }
+    free(buf);
 }
 
 /* ---------------- orientation: the sensor's, or the VPSS channels' ---------------- */
