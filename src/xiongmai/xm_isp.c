@@ -86,9 +86,13 @@ static int xm_exposure_write(int comp)
     a.stAuto.stSysGainRange.u32Max = XM_SYS_GAIN_MAX;
     a.stAuto.u8Compensation = (XM_U8)(comp < 0 ? 0 : comp);
     /* the open AE reads this every frame and keeps the exposure to whole
-     * flicker periods (10 ms at 50 Hz, 8.3 at 60), at least one */
+     * flicker periods (10 ms at 50 Hz, 8.3 at 60) while the light allows */
     a.stAuto.stAntiflicker.bEnable = flicker_hz ? XM_TRUE : XM_FALSE;
     a.stAuto.stAntiflicker.u8Frequency = (XM_U8)flicker_hz;
+    /* mode 1: light too bright for one period takes a shorter exposure
+     * instead of clipping -- sunlight is not a mains lamp (mode 0 left an
+     * outdoor camera white wherever the sun fell) */
+    a.stAuto.stAntiflicker.enMode = ISP_ANTIFLICKER_MODE_1;
     if (XM_MPI_ISP_SetExposureAttr(0, &a) != XM_SUCCESS) {
         HAL_LOG_ERR("isp: XM_MPI_ISP_SetExposureAttr failed");
         return RSS_ERR_IO;
