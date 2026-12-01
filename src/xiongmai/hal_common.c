@@ -407,6 +407,9 @@ static const rss_hal_ops_t g_ops = {
     .isp_set_hflip = hal_isp_set_hflip,
     .isp_set_vflip = hal_isp_set_vflip,
     .isp_set_saturation = hal_isp_set_saturation,
+    .isp_set_drc_strength = hal_isp_set_drc_strength,
+    .isp_get_drc_strength = hal_isp_get_drc_strength,
+    .isp_get_knob_caps = hal_isp_get_knob_caps,
     .isp_get_saturation = hal_isp_get_saturation,
 
     .gpio_set = hal_gpio_set,

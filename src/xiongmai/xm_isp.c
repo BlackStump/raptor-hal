@@ -35,6 +35,13 @@
  * while both stay off: VI_WinSet's first call also sets the pixel-clock
  * edge, which nothing has needed while the picture is the right way up.
  *
+ * DRC. The open ISP's tuning pass writes the local tone mapping's strength
+ * (0x3000b020) from the defog attribute, as the vendor library does: 0
+ * with defog off, else its manual strength or its table by gain. So
+ * [image] drc_strength 0..255 is a manual defog strength (0 is off), and
+ * auto puts back the attribute as the start left it (off on the SC5332).
+ * It lifts the shade beside sunlit ground without raising the exposure.
+ *
  * ANTI-FLICKER. The open AE's own: with stAntiflicker set it holds the
  * exposure to whole mains periods. isp_set_antiflicker sets it, kept
  * across every exposure write.
@@ -70,6 +77,9 @@ static int mirror_on, flip_on;  /* what the sensor was last set to (0, 0 at star
 static double line_us = 0;      /* one sensor line, for exposure_time */
 static rss_isp_mode_t isp_mode = RSS_ISP_DAY;
 static int day_csc_sat = -1;    /* the CSC saturation night replaced */
+static int drc_asked = -1;      /* -1: the defog attribute as it started */
+static int drc_kept;            /* start_defog holds the start's attribute */
+static ISP_DEFOG_ATTR_S start_defog;
 static int saturation_asked = -1; /* -1: the sensor's table */
 
 static int xm_exposure_write(int comp)
@@ -196,6 +206,88 @@ int hal_isp_get_saturation(void *ctx, int *val)
     if (XM_MPI_ISP_GetSaturationAttr(&a) != XM_SUCCESS)
         return RSS_ERR_IO;
     *val = a.enOpType == OP_TYPE_MANUAL ? a.stManual.u8Saturation : a.stAuto.au8Sat[0];
+    return RSS_OK;
+}
+
+int hal_isp_set_drc_strength(void *ctx, int val)
+{
+    ISP_DEFOG_ATTR_S a;
+
+    if (!ctx)
+        return RSS_ERR_INVAL;
+    if (val != RSS_ISP_AUTO && (val < 0 || val > 255)) {
+        HAL_LOG_WARN("drc_strength: %d is outside 0..255", val);
+        return RSS_ERR_INVAL;
+    }
+    memset(&a, 0, sizeof(a));
+    if (XM_MPI_ISP_GetDeFogAttr(0, &a) != XM_SUCCESS) {
+        HAL_LOG_ERR("isp: XM_MPI_ISP_GetDeFogAttr failed");
+        return RSS_ERR_IO;
+    }
+    if (!drc_kept) {
+        start_defog = a;
+        drc_kept = 1;
+    }
+    if (val == RSS_ISP_AUTO) {
+        a = start_defog;
+    } else {
+        a.bEnable = val ? XM_TRUE : XM_FALSE;
+        a.enOpType = OP_TYPE_MANUAL;
+        a.stManual.u8Strength = (XM_U8)val;
+    }
+    if (XM_MPI_ISP_SetDeFogAttr(0, &a) != XM_SUCCESS) {
+        HAL_LOG_ERR("isp: XM_MPI_ISP_SetDeFogAttr failed");
+        return RSS_ERR_IO;
+    }
+    drc_asked = val == RSS_ISP_AUTO ? -1 : val;
+    if (drc_asked < 0)
+        HAL_LOG_INFO("drc: as the start left it (%s)", a.bEnable ? "on" : "off");
+    else
+        HAL_LOG_INFO("drc: strength %d%s", val, val ? "" : " (off)");
+    return RSS_OK;
+}
+
+int hal_isp_get_drc_strength(void *ctx, int *val)
+{
+    ISP_DEFOG_ATTR_S a;
+
+    if (!ctx || !val)
+        return RSS_ERR_INVAL;
+    if (drc_asked >= 0) {
+        *val = drc_asked;
+        return RSS_OK;
+    }
+    memset(&a, 0, sizeof(a));
+    if (XM_MPI_ISP_GetDeFogAttr(0, &a) != XM_SUCCESS)
+        return RSS_ERR_IO;
+    *val = !a.bEnable ? 0
+           : a.enOpType == OP_TYPE_MANUAL ? a.stManual.u8Strength
+                                          : a.stAuto.au8Sth[0];
+    return RSS_OK;
+}
+
+/* The picture knobs in this backend's own units, so the console draws
+ * the ranges these setters take rather than the schema's widest. */
+int hal_isp_get_knob_caps(void *ctx, const char *name, rss_isp_knob_t *caps)
+{
+    (void)ctx;
+    if (!name || !caps)
+        return RSS_ERR_INVAL;
+    caps->has_auto = true;
+    caps->enabled = true;
+    if (strcmp(name, "drc_strength") == 0) {
+        ISP_DEFOG_ATTR_S a;
+        caps->min = 0, caps->max = 255, caps->neutral = 0;
+        memset(&a, 0, sizeof(a));
+        if (XM_MPI_ISP_GetDeFogAttr(0, &a) == XM_SUCCESS)
+            caps->enabled = a.bEnable ? true : false;
+    } else if (strcmp(name, "saturation") == 0) {
+        caps->min = 0, caps->max = 255, caps->neutral = 128;
+    } else if (strcmp(name, "ae_comp") == 0) {
+        caps->min = 1, caps->max = 255, caps->neutral = 57;
+    } else {
+        return RSS_ERR_NOTSUP;
+    }
     return RSS_OK;
 }
 

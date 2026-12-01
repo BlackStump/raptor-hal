@@ -38,7 +38,7 @@ const rss_hal_caps_t g_hal_caps = {
     .has_color2grey = false,
     .has_defog = false,
     .has_sinter = false,
-    .has_drc = false,
+    .has_drc = true,
     .has_temper = false,
     .has_ae_comp = true,
 
